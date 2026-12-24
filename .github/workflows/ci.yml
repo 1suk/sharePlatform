@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main] # Sonar가 PR의 "새 코드"를 비교할 기준 분석
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: sharecart
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -ptest"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+      valkey:
+        image: valkey/valkey:8.0
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd="valkey-cli ping"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+
+    # CI 전용 일회용 값 (실제 비밀 아님)
+    env:
+      SPRING_DATASOURCE_URL: jdbc:mysql://localhost:3306/sharecart
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: test
+      SPRING_DATA_REDIS_HOST: localhost
+      SPRING_DATA_REDIS_PORT: 6379
+      JWT_SECRET: ci-only-dummy-secret-key-at-least-32-bytes-long
+      JWT_ACCESSEXPIRATION: 1800000
+      JWT_REFRESHEXPIRATION: 604800000
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Sonar blame/새 코드 판별에 전체 히스토리 필요
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: corretto
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test + JaCoCo
+        run: ./gradlew check
+
+      - name: SonarQube Cloud
+        if: env.SONAR_TOKEN != ''
+        run: ./gradlew sonar
