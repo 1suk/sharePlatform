@@ -1,7 +1,9 @@
 plugins {
 	id 'java'
-	id 'org.springframework.boot' version '4.0.8-SNAPSHOT'
+    id 'jacoco'
+    id 'org.springframework.boot' version '4.0.8'
 	id 'io.spring.dependency-management' version '1.1.7'
+    id 'org.sonarqube' version '7.6.0.18749'
 }
 
 group = 'com.shareCart'
@@ -41,6 +43,27 @@ dependencies {
     implementation 'com.fasterxml.jackson.core:jackson-databind'
 }
 
-tasks.named('test') {
-	useJUnitPlatform()
+jacoco {
+    toolVersion = '0.8.12'
+}
+
+test {
+    useJUnitPlatform()
+    finalizedBy jacocoTestReport
+}
+
+jacocoTestReport {
+    dependsOn test
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+sonar {
+    properties {
+        property 'sonar.projectKey', '1suk_sharePlatform'
+        property 'sonar.organization', '1suk'
+        property 'sonar.coverage.jacoco.xmlReportPaths', 'build/reports/jacoco/test/jacocoTestReport.xml'
+    }
 }
