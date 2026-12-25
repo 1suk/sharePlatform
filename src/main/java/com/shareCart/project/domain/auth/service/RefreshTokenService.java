@@ -25,7 +25,7 @@ public class RefreshTokenService {
             REFRESH_TOKEN_PREFIX + email,
             refreshToken,
             refreshTokenExpiration,
-                TimeUnit.MICROSECONDS
+                TimeUnit.MILLISECONDS
         );
     }
 
