@@ -135,9 +135,9 @@ public class RoomParticipantServiceImpl implements RoomParticipantService {
         String zsetKey = "zset:" + itemId;
         String totalKey = "total:" + itemId;
 
-        restoreIfMissing(itemId, zsetKey, totalKey);
-
         try {
+            restoreIfMissing(itemId, zsetKey, totalKey);
+
             Long result = redisTemplate.execute(
                     allocScript,
                     List.of(dedupKey, zsetKey, totalKey, DIRTY_SET_KEY),
