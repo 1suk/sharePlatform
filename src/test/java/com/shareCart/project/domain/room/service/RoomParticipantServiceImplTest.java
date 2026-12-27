@@ -1,28 +1,33 @@
 package com.shareCart.project.domain.room.service;
 
+import com.shareCart.project.domain.room.model.mapper.ParticipantItemMapper;
 import com.shareCart.project.domain.room.model.mapper.RoomItemMapper;
 import com.shareCart.project.domain.room.model.mapper.RoomMapper;
+import com.shareCart.project.domain.room.model.vo.ParticipantItemVO;
 import com.shareCart.project.domain.room.model.vo.RoomItemVO;
 import com.shareCart.project.domain.room.model.mapper.RoomParticipantMapper;
 import com.shareCart.project.domain.room.model.vo.RoomParticipantVO;
 import com.shareCart.project.domain.room.model.vo.RoomVO;
 import com.shareCart.project.domain.user.model.mapper.UserMapper;
 import com.shareCart.project.domain.user.model.vo.UserVO;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.BDDMockito;
-import org.mockito.InjectMocks;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.RedisSystemException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
+import java.time.Duration;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,8 +35,11 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -50,7 +58,17 @@ class RoomParticipantServiceImplTest {
     @Mock RoomItemMapper roomItemMapper;
     @Mock StringRedisTemplate redisTemplate;
     @Mock DefaultRedisScript<Long> allocScript;
-    @InjectMocks RoomParticipantServiceImpl service;
+    @Mock DefaultRedisScript<Long> restoreAllocScript;
+    @Mock ParticipantItemMapper participantItemMapper;
+    @Mock ZSetOperations<String, String> zSetOps;
+    RoomParticipantServiceImpl service;
+
+    // 같은 타입의 스크립트가 2개라 @InjectMocks로는 구분해서 주입되지 않는다
+    @BeforeEach
+    void setUp() {
+        service = new RoomParticipantServiceImpl(userMapper, roomParticipantMapper, roomMapper,
+                participantItemMapper, roomItemMapper, allocScript, restoreAllocScript, redisTemplate);
+    }
 
     @Nested
     @DisplayName("allocateItem")
@@ -140,6 +158,65 @@ class RoomParticipantServiceImplTest {
             assertThatThrownBy(this::allocate)
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageStartingWith("일시적으로 서비스를 이용할 수 없습니다.");
+        }
+
+        @Test
+        @DisplayName("복원 단계에서 Redis 연결이 실패해도 '일시적 장애' 메시지로 바꾼다")
+        void redisDownDuringRestore_throwsFriendlyMessage() {
+            givenItemInRoom(ROOM_ID);
+            given(redisTemplate.hasKey("zset:7")).willThrow(new RedisConnectionFailureException("down"));
+
+            assertThatThrownBy(this::allocate)
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageStartingWith("일시적으로 서비스를 이용할 수 없습니다.");
+        }
+
+        @Test
+        @DisplayName("Redis에 할당 데이터가 없으면 DB 값과 합계로 복원한 뒤 할당한다")
+        void missingZset_restoredFromDbBeforeAllocation() {
+            givenLuaCall().willReturn(1L);
+            given(redisTemplate.hasKey("zset:7")).willReturn(false);
+            given(participantItemMapper.findByItemId(ITEM_ID)).willReturn(List.of(
+                    ParticipantItemVO.builder().participantId(100L).allocQuantity(3).build(),
+                    ParticipantItemVO.builder().participantId(101L).allocQuantity(6).build()));
+            given(redisTemplate.opsForZSet()).willReturn(zSetOps);
+            given(redisTemplate.execute(eq(restoreAllocScript), any(), eq("9"))).willReturn(1L);
+
+            allocate();
+
+            ArgumentCaptor<String> tempKey = ArgumentCaptor.forClass(String.class);
+            verify(zSetOps).add(tempKey.capture(), eq("100"), eq(3.0));
+            String temp = tempKey.getValue();
+            assertThat(temp).startsWith("zset:7:restoring:");
+            verify(zSetOps).add(temp, "101", 6.0);
+            verify(redisTemplate).expire(temp, Duration.ofMinutes(5));
+            InOrder order = inOrder(redisTemplate);
+            order.verify(redisTemplate).execute(restoreAllocScript, List.of(temp, "zset:7", "total:7"), "9");
+            order.verify(redisTemplate).execute(allocScript, KEYS, REQUEST_ID, "100", "6", "30", "7");
+        }
+
+        @Test
+        @DisplayName("DB에도 할당 내역이 없으면 복원하지 않고 할당한다")
+        void missingZsetAndEmptyDb_skipsRestore() {
+            givenLuaCall().willReturn(1L);
+            given(redisTemplate.hasKey("zset:7")).willReturn(false);
+            given(participantItemMapper.findByItemId(ITEM_ID)).willReturn(List.of());
+
+            allocate();
+
+            verify(redisTemplate, never()).execute(eq(restoreAllocScript), any(), anyString());
+            verify(redisTemplate).execute(allocScript, KEYS, REQUEST_ID, "100", "6", "30", "7");
+        }
+
+        @Test
+        @DisplayName("락을 얻은 뒤 다른 요청이 이미 복원했으면 DB를 조회하지 않는다")
+        void restoredWhileWaitingForLock_skipsRestore() {
+            givenLuaCall().willReturn(1L);
+            given(redisTemplate.hasKey("zset:7")).willReturn(false, true);
+
+            allocate();
+
+            verifyNoInteractions(participantItemMapper);
         }
 
         @Test
