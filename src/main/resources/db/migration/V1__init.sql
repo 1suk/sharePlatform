@@ -1,16 +1,3 @@
-CREATE
-DATABASE IF NOT EXISTS `shareCart_db` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-USE
-`shareCart_db`;
-
-DROP TABLE IF EXISTS `chat`;
-DROP TABLE IF EXISTS `participant_items`;
-DROP TABLE IF EXISTS `room_items`;
-DROP TABLE IF EXISTS `room_participants`;
-DROP TABLE IF EXISTS `rooms`;
-DROP TABLE IF EXISTS `users`;
-DROP TABLE IF EXISTS `towns`;
-
 CREATE TABLE `towns`
 (
     `id`        BIGINT          NOT NULL AUTO_INCREMENT,
@@ -21,7 +8,8 @@ CREATE TABLE `towns`
     `emd`       VARCHAR(50)     NOT NULL,
     `latitude`  DECIMAL(13, 10) NOT NULL,
     `longitude` DECIMAL(13, 10) NOT NULL,
-    PRIMARY KEY (`id`)
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `UQ_TOWNS_REGION_ID` (`region_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE `users`

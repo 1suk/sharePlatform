@@ -14,10 +14,10 @@ import java.net.http.HttpResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-// DB·Redis 없이도 돌도록 해당 헬스 항목은 끈다
+// DB·Redis 없이도 돌도록 마이그레이션과 해당 헬스 항목은 끈다
 @DisplayName("헬스체크 엔드포인트")
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"management.health.db.enabled=false", "management.health.redis.enabled=false"})
+        properties = {"spring.flyway.enabled=false", "management.health.db.enabled=false", "management.health.redis.enabled=false"})
 class HealthEndpointTest {
 
     @MockitoBean SyncScheduler syncScheduler;
