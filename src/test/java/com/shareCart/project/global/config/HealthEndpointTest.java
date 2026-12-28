@@ -39,9 +39,19 @@ class HealthEndpointTest {
     }
 
     @Test
+    @DisplayName("/actuator/health/liveness는 토큰 없이 200을 반환한다 (ALB 헬스체크용)")
+    void liveness_isPublic() throws Exception {
+        HttpResponse<String> response = get("/actuator/health/liveness");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("\"status\":\"UP\"");
+    }
+
+    @Test
     @DisplayName("다른 API와 actuator 경로는 토큰 없이 접근할 수 없다")
     void otherPaths_stayProtected() throws Exception {
         assertThat(get("/api/rooms").statusCode()).isIn(401, 403);
         assertThat(get("/actuator/env").statusCode()).isIn(401, 403);
+        assertThat(get("/actuator/health/readiness").statusCode()).isIn(401, 403);
     }
 }
